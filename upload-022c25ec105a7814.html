@@ -1,0 +1,312 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>실시간 번역 자막</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
+<style>
+:root{color-scheme:dark;--bg:#0c0d10;--band:#000;--ink:#f3f1ea;--mute:#9a9890;--sub:#ffd84d;--line:#24262c;--ok:#4fd18b;--bad:#ff6b5b}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Pretendard Variable",Pretendard,-apple-system,sans-serif;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);min-height:100vh;display:flex;flex-direction:column}
+header{display:flex;align-items:center;gap:12px;padding:16px 20px;flex-wrap:wrap}
+h1{font-size:20px;font-weight:800;margin:0;letter-spacing:-.01em;flex:1}
+#state{font-size:14px;color:var(--mute);display:flex;align-items:center;gap:8px}
+#dot{width:10px;height:10px;border-radius:50%;background:#555}
+#dot.on{background:var(--ok);box-shadow:0 0 0 4px #4fd18b33}
+#dot.err{background:var(--bad)}
+main{flex:1;display:flex;flex-direction:column;background:var(--band);padding:24px 28px;gap:14px;min-height:55vh;justify-content:flex-end}
+#hist p{margin:0 0 14px;color:#cfcac0;font-size:22px;line-height:1.4;font-weight:500}
+#hist p small{display:block;color:var(--mute);font-size:14px;font-weight:400}
+#now{font-size:clamp(28px,4.2vw,44px);line-height:1.3;font-weight:700;color:var(--sub);min-height:1.3em}
+#ja{font-size:17px;color:var(--mute);min-height:1.5em}
+.bar{display:flex;gap:10px;padding:16px 20px;flex-wrap:wrap;align-items:center}
+button,select{font:inherit;font-size:17px;border-radius:12px;border:1px solid var(--line);background:#17181d;color:var(--ink);min-height:48px;padding:0 18px}
+#go{background:var(--sub);color:#111;border:0;font-weight:800;padding:0 28px}
+#go.stop{background:#2a2b31;color:var(--ink)}
+label{font-size:14px;color:var(--mute);display:flex;gap:8px;align-items:center}
+#prog{flex:1 1 220px;font-size:14px;color:var(--mute)}
+details{padding:4px 20px 28px;color:#cfcac0}
+summary{cursor:pointer;font-weight:700;min-height:44px;display:flex;align-items:center}
+ol{padding-left:20px;margin:6px 0}li{margin:4px 0}
+:focus-visible{outline:3px solid var(--sub);outline-offset:2px}
+.src{display:flex;gap:10px;padding:0 20px 14px;flex-wrap:wrap}
+.src input{flex:1 1 320px;font:inherit;font-size:17px;border-radius:12px;border:1px solid var(--line);background:#17181d;color:var(--ink);min-height:48px;padding:0 14px}
+#pip{border-color:#3a3420;color:var(--sub)}
+#stage{display:none;position:relative;background:#000}
+#stage iframe,#stage video{position:absolute;inset:0;width:100%;height:100%;border:0;background:#000}
+#ov{position:absolute;left:50%;transform:translateX(-50%);bottom:max(18px,env(safe-area-inset-bottom));width:min(92%,1100px);text-align:center;pointer-events:none;z-index:3}
+#ov .k{display:inline;font-size:clamp(24px,3.4vw,40px);line-height:1.45;font-weight:700;color:var(--sub);background:rgba(0,0,0,.72);padding:.08em .4em;border-radius:8px;-webkit-box-decoration-break:clone;box-decoration-break:clone}
+#ov .j{display:block;margin-top:6px;font-size:15px;color:#ddd;text-shadow:0 1px 3px #000}
+#tb{position:absolute;top:max(10px,env(safe-area-inset-top));right:12px;display:flex;gap:8px;z-index:4;transition:opacity .3s}
+#tb button{min-height:40px;font-size:15px;padding:0 14px;background:rgba(20,20,24,.82);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px)}
+#tb #go2{background:var(--sub);color:#111;border:0;font-weight:800}
+#tb #go2.stop{background:rgba(20,20,24,.82);color:var(--ink);border:1px solid var(--line)}
+#tb .dot2{width:10px;height:10px;border-radius:50%;background:#555;align-self:center}
+#tb .dot2.on{background:var(--ok)}
+body.watch{padding:0}
+body.watch>header,body.watch>main,body.watch>.bar,body.watch>details,body.watch>.src{display:none}
+body.watch #stage{display:block;height:100vh;height:100dvh}
+#stage:fullscreen,#stage:-webkit-full-screen{height:100%;width:100%}
+#pipv{position:fixed;width:2px;height:2px;opacity:0;pointer-events:none;bottom:0;left:0}
+</style>
+</head>
+<body>
+<header>
+  <h1>일본어 → 한국어 실시간 자막 <small style="font-size:12px;font-weight:500;color:var(--mute)">v3</small></h1>
+  <div id="state"><span id="dot"></span><span id="stxt">대기 중</span></div>
+</header>
+<div class="src">
+  <input id="url" type="url" inputmode="url" placeholder="일본어 영상 주소 붙여넣기 (유튜브 등)" aria-label="영상 주소">
+  <button id="open">영상 열기</button>
+</div>
+<main aria-live="polite">
+  <div id="hist"></div>
+  <div id="now">시작 버튼을 누르면 자막이 여기에 나와요.</div>
+  <div id="ja"></div>
+</main>
+<div class="bar">
+  <button id="go">번역 시작</button>
+  <label>인식 방식
+    <select id="eng">
+      <option value="auto">자동</option>
+      <option value="native">기기 음성 인식 (빠름)</option>
+      <option value="base">내장 모델 · 빠름</option>
+      <option value="small">내장 모델 · 정확</option>
+    </select>
+  </label>
+  <button id="pip">자막 창 띄우기</button>
+  <button id="clr">자막 지우기</button>
+  <div id="prog"></div>
+</div>
+<div id="stage">
+  <div id="frame"></div>
+  <div id="tb">
+    <span class="dot2" id="dot2"></span>
+    <button id="go2">번역 시작</button>
+    <button id="fs">전체 화면</button>
+    <button id="close">닫기</button>
+  </div>
+  <div id="ov" aria-live="polite"><span class="k" id="ovk"></span><span class="j" id="ovj"></span></div>
+</div>
+<video id="pipv" muted playsinline autoplay></video>
+<details>
+  <summary>사용 방법</summary>
+  <ol>
+    <li><b>영상 위에 자막 겹치기 (권장):</b> 위 칸에 일본어 영상 주소를 붙여넣고 <b>영상 열기</b>를 누르세요. 영상이 화면 가득 나오고 자막이 영상 아래쪽에 겹쳐 떠요. 오른쪽 위 <b>번역 시작</b>을 누르고 마이크를 허용한 뒤 영상을 재생하세요. 더 크게 보려면 <b>전체 화면</b>을 누르세요. 영상 플레이어 자체의 전체 화면 버튼은 자막이 가려지니 누르지 마세요.</li>
+    <li><b>떠 있는 자막 창:</b> <b>번역 시작</b>을 누른 뒤 <b>자막 창 띄우기</b>를 누르면 자막만 작은 창으로 떠요. 그 상태로 영상 탭으로 가서 크게 보면 돼요. 다른 탭으로 가면 Opera가 마이크를 멈출 수 있어서, 자막이 멈추면 첫 번째 방법을 써 주세요.</li>
+    <li>아이패드 소리를 크게 해 주세요. 마이크가 스피커 소리를 듣고 번역해요.</li>
+    <li>기기 음성 인식이 없으면 처음 한 번 모델을 내려받아요(빠름 약 80MB, 정확 약 250MB). 와이파이에서 써 주세요.</li>
+  </ol>
+</details>
+<script type="module">
+{
+const $=id=>document.getElementById(id);
+const go=$('go'),eng=$('eng'),now=$('now'),ja=$('ja'),hist=$('hist'),prog=$('prog'),dot=$('dot'),stxt=$('stxt');
+const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+let running=false,rec=null,stream=null,ctx=null,proc=null,asr=null,asrKey='',busy=false,wake=null;
+const BAD=/ご視聴ありがとうございました|チャンネル登録|字幕|お疲れ様でした$/;
+
+function state(t,c){stxt.textContent=t;dot.className=c||''}
+function esc(s){return s.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+function pushLine(ko,jp){
+  const p=document.createElement('p');p.innerHTML=esc(ko)+'<small>'+esc(jp)+'</small>';
+  hist.appendChild(p);while(hist.children.length>3)hist.firstChild.remove();
+}
+try{eng.value=localStorage.getItem('eng')||'auto'}catch(e){}
+eng.onchange=()=>{try{localStorage.setItem('eng',eng.value)}catch(e){}};
+$('clr').onclick=()=>{hist.innerHTML='';now.textContent='';ja.textContent=''};
+
+async function translate(t){
+  try{
+    const r=await fetch('https://translate.googleapis.com/translate_a/single?client=gtx&sl=ja&tl=ko&dt=t&q='+encodeURIComponent(t));
+    if(r.ok){const d=await r.json();const s=d[0].map(x=>x[0]).join('');if(s)return s}
+  }catch(e){}
+  try{
+    const r=await fetch('https://api.mymemory.translated.net/get?langpair=ja|ko&q='+encodeURIComponent(t));
+    if(r.ok){const d=await r.json();const s=d.responseData&&d.responseData.translatedText;if(s)return s}
+  }catch(e){}
+  return null;
+}
+/* 자막 그리기: 본문, 영상 위 겹침, 떠 있는 자막 창 */
+const ovk=$('ovk'),ovj=$('ovj'),cv=document.createElement('canvas');cv.width=1280;cv.height=300;
+const cx=cv.getContext('2d');let curKo='',curJa='';
+function wrap(t,max,font){cx.font=font;const out=[];let line='';for(const ch of t){const tl=line+ch;if(cx.measureText(tl).width>max&&line){out.push(line);line=ch}else line=tl}if(line)out.push(line);return out}
+function draw(){
+  cx.fillStyle='#000';cx.fillRect(0,0,cv.width,cv.height);
+  cx.textAlign='center';cx.textBaseline='middle';
+  const fk='700 58px "Pretendard Variable",Pretendard,sans-serif',fj='400 28px "Pretendard Variable",Pretendard,sans-serif';
+  let k=wrap(curKo||'듣는 중…',1200,fk);if(k.length>2)k=k.slice(-2);
+  let j=wrap(curJa,1200,fj).slice(-1);
+  const total=k.length*72+(j.length?44:0);let y=(cv.height-total)/2+36;
+  cx.font=fk;cx.fillStyle='#ffd84d';for(const l of k){cx.fillText(l,cv.width/2,y);y+=72}
+  cx.font=fj;cx.fillStyle='#bdbab2';for(const l of j){cx.fillText(l,cv.width/2,y+4)}
+}
+function paint(){ovk.textContent=curKo;ovk.style.display=curKo?'inline':'none';ovj.textContent=curJa;draw()}
+setInterval(draw,500);
+let lastJa='';
+async function show(text,final){
+  text=text.trim();if(!text||BAD.test(text))return;
+  ja.textContent=text;curJa=text;paint();
+  if(!final)return;
+  if(text===lastJa)return;lastJa=text;
+  const ko=await translate(text);
+  if(ko==null){now.textContent='(번역 연결 실패) '+text;return}
+  if(now.dataset.ko)pushLine(now.dataset.ko,now.dataset.ja||'');
+  now.textContent=ko;now.dataset.ko=ko;now.dataset.ja=text;
+  curKo=ko;curJa=text;paint();
+}
+
+/* 1) 기기 음성 인식: 끊기면 새로 만들어 다시 듣고, 계속 막히면 내장 모델로 바꿈 */
+let interimTimer=null,heard=false,fails=0;
+function makeRec(){
+  const r=new SR();r.lang='ja-JP';r.continuous=true;r.interimResults=true;
+  r.onresult=e=>{
+    heard=true;fails=0;
+    for(let i=e.resultIndex;i<e.results.length;i++){
+      const x=e.results[i];
+      if(x.isFinal){clearTimeout(interimTimer);show(x[0].transcript,true)}
+      else{const t=x[0].transcript;show(t,false);clearTimeout(interimTimer);interimTimer=setTimeout(()=>show(t,true),1800)}
+    }
+  };
+  r.onerror=e=>{
+    if(!running)return;
+    if(e.error==='not-allowed'||e.error==='service-not-allowed'){
+      if(!heard){state('마이크가 허용되지 않았어요. 아이패드 설정 > Opera에서 마이크·음성 인식을 켜 주세요','err');stop();return}
+      fails++;
+    }
+  };
+  r.onend=()=>{
+    if(!running||rec!==r)return;
+    if(fails>=2){switchToModel();return}
+    setTimeout(()=>{if(!running||rec!==r)return;try{rec=makeRec();rec.start()}catch(err){fails++;if(fails>=2)switchToModel()}},200);
+  };
+  return r;
+}
+function startNative(){heard=false;fails=0;rec=makeRec();rec.start();state('듣는 중 · 기기 음성 인식','on')}
+async function switchToModel(){
+  try{rec&&rec.abort()}catch(e){}rec=null;
+  prog.textContent='기기 음성 인식이 끊겨서 내장 모델로 바꿨어요.';
+  try{await startWhisper(navigator.gpu?'small':'base')}catch(e){state('시작하지 못했어요: '+(e.message||e),'err');stop()}
+}
+
+/* 2) 내장 Whisper 모델 */
+async function loadASR(size){
+  const key=size;if(asr&&asrKey===key)return;
+  prog.textContent='모델 준비 중…';
+  const {pipeline,env}=await import('https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.2');
+  env.allowLocalModels=false;
+  const gpu=!!navigator.gpu;
+  const seen={};
+  const opts={device:gpu?'webgpu':'wasm',dtype:gpu?{encoder_model:'fp32',decoder_model_merged:'q4'}:'q8',
+    progress_callback:p=>{if(p.status==='progress'&&p.total){seen[p.file]=[p.loaded,p.total];let a=0,b=0;for(const k in seen){a+=seen[k][0];b+=seen[k][1]}prog.textContent='모델 내려받는 중 '+Math.round(a/1048576)+' / '+Math.round(b/1048576)+'MB'}}};
+  try{asr=await pipeline('automatic-speech-recognition','onnx-community/whisper-'+size,opts)}
+  catch(e){if(!gpu)throw e;opts.device='wasm';opts.dtype='q8';asr=await pipeline('automatic-speech-recognition','onnx-community/whisper-'+size,opts)}
+  asrKey=key;prog.textContent='모델 준비 완료 ('+(opts.device==='webgpu'?'GPU':'CPU')+')';
+}
+let buf=[],bufLen=0,voiced=0,silent=0;
+function resample(f32,from){
+  if(from===16000)return f32;
+  const r=from/16000,n=Math.floor(f32.length/r),o=new Float32Array(n);
+  for(let i=0;i<n;i++){const x=i*r,j=Math.floor(x),t=x-j;o[i]=f32[j]*(1-t)+(f32[j+1]||0)*t}
+  return o;
+}
+async function flush(){
+  if(!bufLen)return;
+  const all=new Float32Array(bufLen);let o=0;for(const b of buf){all.set(b,o);o+=b.length}
+  buf=[];bufLen=0;voiced=0;silent=0;
+  if(busy)return;busy=true;
+  try{
+    const out=await asr(resample(all,ctx.sampleRate),{language:'japanese',task:'transcribe'});
+    await show((out&&out.text)||'',true);
+  }catch(e){prog.textContent='인식 오류: '+(e.message||e)}
+  busy=false;
+}
+async function startWhisper(size){
+  state('준비 중','');
+  stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:true}});
+  ctx=new (window.AudioContext||window.webkitAudioContext)();
+  await ctx.resume();
+  await loadASR(size);
+  if(!running)return;
+  const src=ctx.createMediaStreamSource(stream);
+  proc=ctx.createScriptProcessor(4096,1,1);
+  const sr=ctx.sampleRate,blk=4096/sr;
+  proc.onaudioprocess=e=>{
+    if(!running)return;
+    const d=e.inputBuffer.getChannelData(0);let s=0;for(let i=0;i<d.length;i+=4)s+=d[i]*d[i];
+    const rms=Math.sqrt(s/(d.length/4));
+    const loud=rms>0.012;
+    if(loud){voiced+=blk;silent=0}else silent+=blk;
+    if(voiced>0){buf.push(new Float32Array(d));bufLen+=d.length}
+    const dur=bufLen/sr;
+    if((voiced>0.4&&silent>0.55)||dur>6){flush()}
+    else if(voiced===0&&dur>0){buf=[];bufLen=0}
+  };
+  src.connect(proc);proc.connect(ctx.destination);
+  state('듣는 중 · 내장 모델','on');
+}
+
+const go2=$('go2'),dot2=$('dot2');
+function setBtn(){for(const b of [go,go2]){b.textContent=running?'번역 멈추기':'번역 시작';b.classList.toggle('stop',running)}dot2.className='dot2'+(running?' on':'')}
+async function start(){
+  running=true;setBtn();now.textContent='듣는 중이에요…';
+  try{wake=await navigator.wakeLock?.request('screen')}catch(e){}
+  let m=eng.value;
+  if(m==='auto')m=SR?'native':(navigator.gpu?'small':'base');
+  try{
+    if(m==='native'){if(!SR){state('이 브라우저는 기기 음성 인식을 지원하지 않아요. 내장 모델을 골라 주세요','err');stop();return}startNative()}
+    else await startWhisper(m);
+  }catch(e){state('시작하지 못했어요: '+(e.message||e),'err');stop()}
+}
+function stop(){
+  running=false;setBtn();
+  try{rec&&rec.stop()}catch(e){}rec=null;
+  try{proc&&proc.disconnect()}catch(e){}proc=null;
+  try{stream&&stream.getTracks().forEach(t=>t.stop())}catch(e){}stream=null;
+  try{ctx&&ctx.close()}catch(e){}ctx=null;
+  try{wake&&wake.release()}catch(e){}wake=null;
+  if(dot.className!=='err')state('멈춤','');
+}
+go.onclick=go2.onclick=()=>running?stop():start();
+
+/* 영상 열기: 페이지 안에서 크게 틀고 자막 겹치기 */
+const frame=$('frame'),stage=$('stage'),url=$('url');
+function ytId(u){try{const x=new URL(u);const h=x.hostname.replace(/^www\.|^m\./,'');
+  if(h==='youtu.be')return x.pathname.slice(1).split('/')[0];
+  if(h.endsWith('youtube.com')){if(x.searchParams.get('v'))return x.searchParams.get('v');const m=x.pathname.match(/\/(shorts|live|embed)\/([\w-]{6,})/);if(m)return m[2]}
+ }catch(e){}return null}
+function openVideo(){
+  let u=url.value.trim();if(!u)return;if(!/^https?:\/\//i.test(u))u='https://'+u;
+  frame.innerHTML='';const id=ytId(u);let el;
+  if(id){el=document.createElement('iframe');el.src='https://www.youtube.com/embed/'+encodeURIComponent(id)+'?playsinline=1&rel=0&modestbranding=1&fs=0';el.allow='autoplay; encrypted-media; picture-in-picture';}
+  else if(/\.(mp4|m4v|webm|mov|m3u8)(\?|$)/i.test(u)){el=document.createElement('video');el.src=u;el.controls=true;el.playsInline=true;el.setAttribute('playsinline','')}
+  else{el=document.createElement('iframe');el.src=u;el.allow='autoplay; encrypted-media';}
+  frame.appendChild(el);document.body.classList.add('watch');
+  try{localStorage.setItem('lastUrl',url.value.trim())}catch(e){}
+}
+$('open').onclick=openVideo;url.onkeydown=e=>{if(e.key==='Enter')openVideo()};
+try{url.value=localStorage.getItem('lastUrl')||''}catch(e){}
+$('close').onclick=()=>{if(document.fullscreenElement||document.webkitFullscreenElement){(document.exitFullscreen||document.webkitExitFullscreen).call(document)}frame.innerHTML='';document.body.classList.remove('watch')};
+$('fs').onclick=()=>{const f=stage.requestFullscreen||stage.webkitRequestFullscreen;if(f)f.call(stage);else prog.textContent='이 브라우저는 전체 화면을 지원하지 않아요.'};
+let tbT=null;const tb=$('tb');stage.addEventListener('pointerdown',()=>{tb.style.opacity=1;clearTimeout(tbT);tbT=setTimeout(()=>{if(running)tb.style.opacity=.25},4000)});
+
+/* 떠 있는 자막 창 (화면 속 화면) */
+const pipv=$('pipv');
+$('pip').onclick=async()=>{
+  try{await document.fonts.load('700 58px "Pretendard Variable"')}catch(e){}
+  draw();
+  if(!pipv.srcObject){if(!cv.captureStream){prog.textContent='이 브라우저는 떠 있는 자막 창을 지원하지 않아요. 영상 열기를 써 주세요.';return}pipv.srcObject=cv.captureStream(10)}
+  try{await pipv.play()}catch(e){}
+  try{
+    if(pipv.requestPictureInPicture&&document.pictureInPictureEnabled!==false){await pipv.requestPictureInPicture()}
+    else if(pipv.webkitSupportsPresentationMode&&pipv.webkitSupportsPresentationMode('picture-in-picture')){pipv.webkitSetPresentationMode('picture-in-picture')}
+    else throw new Error('지원 안 함');
+    prog.textContent='자막 창을 띄웠어요. 영상 탭으로 가서 크게 보세요.';
+  }catch(e){prog.textContent='이 브라우저에서는 자막 창을 띄우지 못했어요. 영상 열기를 써 주세요. ('+(e.message||e)+')'}
+};
+prog.textContent=SR?'이 브라우저는 기기 음성 인식을 지원해요.':'기기 음성 인식이 없어 내장 모델을 써요.';
+}
+</script>
+</body>
+</html>
